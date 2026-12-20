@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { env } from '../../../config/env.js';
+import { twitterSearchConfig } from '../../../shared/twitter-search.js';
 import { fetchTwitterDynamic } from '../sources/twitter-dynamic.source.js';
 
 // ── Helpers ─────────────────────────────────────────────────
@@ -38,6 +39,7 @@ function makeTweet(overrides: Partial<MockTweet> = {}): MockTweet {
 
 let originalFetch: typeof globalThis.fetch;
 let originalKey: string;
+let originalBlipbirdKey: string;
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Promise<Response>) {
   globalThis.fetch = handler as typeof globalThis.fetch;
@@ -55,17 +57,63 @@ function jsonResponse(body: unknown, status = 200): Response {
 beforeEach(() => {
   originalFetch = globalThis.fetch;
   originalKey = env.TWITTERAPI_IO_KEY;
+  originalBlipbirdKey = env.BLIPBIRD_API_KEY;
+  env.BLIPBIRD_API_KEY = '';
   (env as Record<string, unknown>).TWITTERAPI_IO_KEY = 'test-api-key';
 });
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  env.BLIPBIRD_API_KEY = originalBlipbirdKey;
   (env as Record<string, unknown>).TWITTERAPI_IO_KEY = originalKey;
 });
 
 // ── Tests ───────────────────────────────────────────────────
 
 describe('twitter-dynamic.source', () => {
+  it('uses one isolated key for Top results and Latest thread expansion', async () => {
+    env.BLIPBIRD_API_KEY = 'test-read';
+    env.TWITTERAPI_IO_KEY = '';
+    const calls: { url: URL; init?: RequestInit }[] = [];
+    mockFetch(async (url, init) => {
+      calls.push({ url: new URL(url), init });
+      return jsonResponse({ tweets: [makeTweet({ conversationId: '99' })] });
+    });
+    const results = await fetchTwitterDynamic(['fitness']);
+    assert.equal(results.length, 1);
+    assert.deepEqual(calls.map(c => c.url.searchParams.get('queryType')), ['Top', 'Latest']);
+    for (const { url, init } of calls) {
+      assert.equal(url.origin, 'https://api.blipbird.com');
+      assert.equal(url.pathname, '/twitter/tweet/advanced_search');
+      assert.equal(new Headers(init?.headers).get('X-API-Key'), 'test-read');
+      assert.equal(init?.redirect, 'error');
+    }
+  });
+
+  it('does not turn an API error into candidates or retry with the old key', async () => {
+    env.BLIPBIRD_API_KEY = 'test-read';
+    const hosts: string[] = [];
+    mockFetch(async url => {
+      hosts.push(new URL(url).hostname);
+      return jsonResponse({ status: 'error', tweets: [makeTweet()] });
+    });
+    assert.deepEqual(await fetchTwitterDynamic(['fitness']), []);
+    assert.deepEqual(hosts, ['api.blipbird.com']);
+  });
+
+  it('keeps a dedicated ShadowFeed credential on its own origin', () => {
+    const dedicated = env.TWITTER_IO_API_KEY;
+    try {
+      env.TWITTER_IO_API_KEY = 'dedicated';
+      env.BLIPBIRD_API_KEY = 'shared';
+      assert.deepEqual(twitterSearchConfig(true), { origin: 'https://api.twitterapi.io', key: 'dedicated' });
+      env.TWITTER_IO_API_KEY = '';
+      assert.deepEqual(twitterSearchConfig(true), { origin: 'https://api.blipbird.com', key: 'shared' });
+    } finally {
+      env.TWITTER_IO_API_KEY = dedicated;
+    }
+  });
+
   // Test 1: Profile query "fitness tips" returns fitness tweets (not AI tweets)
   it('1. Query "fitness tips" returns fitness tweets with correct fields', async () => {
     mockFetch(async (url) => {

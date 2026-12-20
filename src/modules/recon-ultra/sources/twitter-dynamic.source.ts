@@ -1,4 +1,4 @@
-import { env } from '../../../config/env.js';
+import { searchTwitter, twitterSearchConfig } from '../../../shared/twitter-search.js';
 import { logger } from '../../../config/logger.js';
 import type { ReconUltraCandidate } from '../recon-ultra.types.js';
 
@@ -20,19 +20,12 @@ async function fetchTweetThread(conversationId: string, authorUserName: string):
   });
 
   try {
-    const res = await fetch(
-      `https://api.twitterapi.io/twitter/tweet/advanced_search?${params}`,
-      {
-        headers: {
-          'X-API-Key': env.TWITTERAPI_IO_KEY,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
+    const res = await searchTwitter(params);
 
     if (!res.ok) return '';
 
-    const data = await res.json() as { tweets?: TwitterApiTweet[] };
+    const data = await res.json() as { status?: string; tweets?: TwitterApiTweet[] };
+    if (data.status === 'error') return '';
     const replies = (data.tweets ?? [])
       .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
       .slice(0, 10);
@@ -49,22 +42,15 @@ async function fetchTwitterForQuery(query: string): Promise<ReconUltraCandidate[
     queryType: 'Top',
   });
 
-  const res = await fetch(
-    `https://api.twitterapi.io/twitter/tweet/advanced_search?${params}`,
-    {
-      headers: {
-        'X-API-Key': env.TWITTERAPI_IO_KEY,
-        'Content-Type': 'application/json',
-      },
-    }
-  );
+  const res = await searchTwitter(params);
 
   if (!res.ok) {
     logger.warn({ query, status: res.status }, '[RECON-ULTRA:TWITTER] TwitterAPI query failed');
     return [];
   }
 
-  const data = await res.json() as { tweets?: TwitterApiTweet[] };
+  const data = await res.json() as { status?: string; tweets?: TwitterApiTweet[] };
+  if (data.status === 'error') return [];
   const tweets = (data.tweets ?? [])
     .filter((t) => t.likeCount >= 20 || t.retweetCount >= 5)
     .slice(0, 5);
@@ -118,7 +104,7 @@ async function fetchTwitterForQuery(query: string): Promise<ReconUltraCandidate[
 export async function fetchTwitterDynamic(
   queries: string[]
 ): Promise<ReconUltraCandidate[]> {
-  if (!env.TWITTERAPI_IO_KEY) return [];
+  if (!twitterSearchConfig().key) return [];
 
   const fetchPromises = queries.map((q) => fetchTwitterForQuery(q));
   const results = await Promise.allSettled(fetchPromises);
