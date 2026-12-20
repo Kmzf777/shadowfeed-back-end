@@ -1,3 +1,4 @@
+import { searchTwitter, twitterSearchConfig } from '../../shared/twitter-search.js';
 import RSSParser from 'rss-parser';
 import Snoowrap from 'snoowrap';
 import { env } from '../../config/env.js';
@@ -116,15 +117,8 @@ async function fetchRedditBR(reddit: Snoowrap, query: string): Promise<SmartCand
 
 // ─── Twitter BR ───────────────────────────────────────────────────
 // AC7: lang:pt filter, min_faves:20
-// AC14: key read from TWITTER_IO_API_KEY env var
-
-function getTwitterKey(): string {
-  return env.TWITTER_IO_API_KEY || env.TWITTERAPI_IO_KEY || '';
-}
-
 async function fetchTwitterBR(query: string): Promise<SmartCandidate[]> {
-  const apiKey = getTwitterKey();
-  if (!apiKey) return [];
+  if (!twitterSearchConfig(true).key) return [];
 
   const params = new URLSearchParams({
     query: `${query} lang:pt min_faves:20 -is:retweet`,
@@ -132,15 +126,7 @@ async function fetchTwitterBR(query: string): Promise<SmartCandidate[]> {
   });
 
   try {
-    const res = await fetch(
-      `https://api.twitterapi.io/twitter/tweet/advanced_search?${params}`,
-      {
-        headers: {
-          'X-API-Key': apiKey,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
+    const res = await searchTwitter(params, true);
 
     if (!res.ok) {
       logger.warn(
@@ -150,7 +136,8 @@ async function fetchTwitterBR(query: string): Promise<SmartCandidate[]> {
       return [];
     }
 
-    const data = (await res.json()) as { tweets?: TwitterApiTweet[] };
+    const data = (await res.json()) as { status?: string; tweets?: TwitterApiTweet[] };
+    if (data.status === 'error') return [];
     return (data.tweets ?? []).slice(0, 5).map(
       (tweet): SmartCandidate => ({
         source_type: 'twitter',
@@ -306,7 +293,7 @@ export async function fetchShadowFeedCandidates(
   pillarId: PillarId
 ): Promise<SmartCandidate[]> {
   const reddit = createRedditClient();
-  const twitterKey = getTwitterKey();
+  const twitterKey = twitterSearchConfig(true).key;
 
   // AC8: Promise.allSettled — one source failure must not block others
   const fetchPromises: Promise<SmartCandidate[]>[] = [];

@@ -29,6 +29,7 @@ const envSchema = z.object({
   GOOGLE_TRENDS_KEYWORDS: z.string().default('inteligencia artificial,AI tools,ChatGPT'),
 
   // Twitter
+  BLIPBIRD_API_KEY: z.string().trim().default(''),
   TWITTERAPI_IO_KEY: z.string().default(''),
   TWITTER_IO_API_KEY: z.string().default(''), // shadowfeed-specific key (AC14)
   TWITTER_PROFILES: z.string().default(''),

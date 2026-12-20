@@ -1,3 +1,4 @@
+import { searchTwitter, twitterSearchConfig } from '../../shared/twitter-search.js';
 import RSSParser from 'rss-parser';
 import Snoowrap from 'snoowrap';
 import { env } from '../../config/env.js';
@@ -192,19 +193,12 @@ async function fetchTweetThread(conversationId: string, authorUserName: string):
   });
 
   try {
-    const res = await fetch(
-      `https://api.twitterapi.io/twitter/tweet/advanced_search?${params}`,
-      {
-        headers: {
-          'X-API-Key': env.TWITTERAPI_IO_KEY,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
+    const res = await searchTwitter(params);
 
     if (!res.ok) return '';
 
-    const data = await res.json() as { tweets?: TwitterApiTweet[] };
+    const data = await res.json() as { status?: string; tweets?: TwitterApiTweet[] };
+    if (data.status === 'error') return '';
     const replies = (data.tweets ?? [])
       .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
       .slice(0, 10);
@@ -216,29 +210,22 @@ async function fetchTweetThread(conversationId: string, authorUserName: string):
 }
 
 async function fetchTwitterByQuery(query: string): Promise<SmartCandidate[]> {
-  if (!env.TWITTERAPI_IO_KEY) return [];
+  if (!twitterSearchConfig().key) return [];
 
   const params = new URLSearchParams({
     query: `${query} -is:retweet lang:en`,
     queryType: 'Top',
   });
 
-  const res = await fetch(
-    `https://api.twitterapi.io/twitter/tweet/advanced_search?${params}`,
-    {
-      headers: {
-        'X-API-Key': env.TWITTERAPI_IO_KEY,
-        'Content-Type': 'application/json',
-      },
-    }
-  );
+  const res = await searchTwitter(params);
 
   if (!res.ok) {
     logger.warn({ query, status: res.status }, '[FORGE-SMART:FETCH] TwitterAPI query failed');
     return [];
   }
 
-  const data = await res.json() as { tweets?: TwitterApiTweet[] };
+  const data = await res.json() as { status?: string; tweets?: TwitterApiTweet[] };
+  if (data.status === 'error') return [];
   const tweets = (data.tweets ?? [])
     .filter((t) => t.likeCount >= 20 || t.retweetCount >= 5)
     .slice(0, 5);
@@ -326,7 +313,7 @@ export async function fetchSmartCandidates(
   for (const query of queries) {
     fetchPromises.push(fetchGoogleNewsByQuery(query, profileKeywords));
     if (reddit) fetchPromises.push(fetchRedditByQuery(reddit, query));
-    if (env.TWITTERAPI_IO_KEY) fetchPromises.push(fetchTwitterByQuery(query));
+    if (twitterSearchConfig().key) fetchPromises.push(fetchTwitterByQuery(query));
   }
 
   const results = await Promise.allSettled(fetchPromises);
